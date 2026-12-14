@@ -2,12 +2,13 @@
 import os
 import re
 import time
+import hmac
 import requests
 import jwt
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 app = FastAPI(
@@ -38,6 +39,7 @@ JWT_PRIVATE_KEY = os.getenv(
 ZOHO_CLIENT_ID = os.getenv("ZOHO_CLIENT_ID", "")
 ZOHO_CLIENT_SECRET = os.getenv("ZOHO_CLIENT_SECRET", "")
 ZOHO_REFRESH_TOKEN = os.getenv("ZOHO_REFRESH_TOKEN", "")
+LEADFLOW_GATEWAY_SECRET = os.getenv("LEADFLOW_GATEWAY_SECRET", "")
 
 ZOHO_API_DOMAIN = os.getenv(
     "ZOHO_API_DOMAIN",
@@ -57,6 +59,7 @@ ZOHO_ACCOUNTS_URL = os.getenv(
 # -------------------------------------------------------------
 
 class LeadForm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=2, max_length=100)
     phone: str = Field(min_length=5, max_length=30)
@@ -183,8 +186,44 @@ def get_zoho_access_token():
 # 5. Create Lead in Zoho CRM
 # -------------------------------------------------------------
 
+def verify_gateway_key(supplied_key: str | None) -> None:
+    """Reject requests unless the configured server-to-server key matches."""
+    configured_key = LEADFLOW_GATEWAY_SECRET
+
+    if len(configured_key) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="Lead gateway authentication is not configured"
+        )
+
+    keys_match = False
+
+    if supplied_key is not None:
+        try:
+            keys_match = hmac.compare_digest(
+                supplied_key.encode("utf-8"),
+                configured_key.encode("utf-8")
+            )
+        except UnicodeEncodeError:
+            keys_match = False
+
+    if not keys_match:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid gateway credentials"
+        )
+
+
 @app.post("/lead")
-def capture_lead(lead: LeadForm):
+def capture_lead(
+    lead: LeadForm,
+    gateway_key: str | None = Header(
+        default=None,
+        alias="X-Kgotla-Gateway-Key"
+    )
+):
+
+    verify_gateway_key(gateway_key)
 
     if not lead.consent:
         raise HTTPException(
@@ -249,25 +288,39 @@ def capture_lead(lead: LeadForm):
                 detail="Zoho CRM rejected the lead submission"
             )
 
-        # Check Zoho application-level response
-        records = result.get("data", [])
+        # Validate the Zoho application-level response structure.
+        if not isinstance(result, dict):
+            result = {}
 
-        if not records or records[0].get("status") != "success":
+        records = result.get("data")
 
-            print("Zoho CRM lead creation failed: application-level error")
+        if not isinstance(records, list) or not records:
+            records = []
 
+        record = records[0] if records else None
+
+        if not isinstance(record, dict) or record.get("status") != "success":
+            print("Zoho CRM lead creation failed: invalid application response")
             raise HTTPException(
                 status_code=502,
-                detail="Zoho CRM could not create the lead"
+                detail="Zoho CRM could not confirm lead creation"
             )
 
-        # Successful lead creation
+        details = record.get("details")
+        zoho_id = details.get("id") if isinstance(details, dict) else None
+
+        if not isinstance(zoho_id, str) or not zoho_id.strip():
+            print("Zoho CRM lead creation failed: missing lead identifier")
+            raise HTTPException(
+                status_code=502,
+                detail="Zoho CRM could not confirm lead creation"
+            )
+
+        # Successful lead creation with a confirmed CRM identifier.
         return {
             "status": "success",
             "message": "Lead created successfully",
-            "zoho_id": records[0].get(
-                "details", {}
-            ).get("id")
+            "zoho_id": zoho_id
         }
 
     except requests.RequestException as exc:
