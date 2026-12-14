@@ -241,9 +241,7 @@ def capture_lead(lead: LeadForm):
         if response.status_code not in (200, 201):
 
             print(
-                f"Zoho CRM API failed: "
-                f"HTTP {response.status_code}, "
-                f"response={result}"
+                f"Zoho CRM API failed: HTTP {response.status_code}"
             )
 
             raise HTTPException(
@@ -256,10 +254,7 @@ def capture_lead(lead: LeadForm):
 
         if not records or records[0].get("status") != "success":
 
-            print(
-                "Zoho CRM lead creation failed:",
-                records
-            )
+            print("Zoho CRM lead creation failed: application-level error")
 
             raise HTTPException(
                 status_code=502,
