@@ -1,7 +1,7 @@
 # Python 3.11 on Debian Trixie.
 # This versioned tag is a temporary selection; pin its verified linux/amd64
 # manifest digest before producing a release image.
-FROM python:3.11.18-slim-trixie
+FROM python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
